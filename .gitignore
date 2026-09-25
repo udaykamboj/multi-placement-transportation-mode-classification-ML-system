@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+project-root/.venv/
+
+# Data (symlink to external SSD) and large artifacts
+datasets/
+project-root/datasets/
+project-root/outputs/
+project-root/outputs/*
+project-root/tests/
+*.h5
+*.npz
+*.zip

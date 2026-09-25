@@ -1,0 +1,20 @@
+model: MSRLSTMNP
+window_size: 250
+batch_size: 512
+epochs: 30
+lr: 0.0003
+early_stopping_patience: 8
+datatype: SHL
+model_args:
+  cnn: [32, 3]
+  lstm: [128, 36, 128]
+  attention: [128, 128]
+  fc: [128, 256, 512, 1024, 8]
+  dropout: 0.2
+  use_bn: true
+  resnet:
+    f: 3
+    filters: [64, 128, 128, 128]
+    kernel_sizes: [3, 2, 2, 4]
+    s: 4
+    p: 2
