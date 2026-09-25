@@ -3,10 +3,13 @@
 ## Live processes
 | Job | pid | State |
 |---|---|---|
-| R3 `louo_r3_scale` (seed 17), scaled config | 42252 | RUNNING, ~epoch 6/30; E3 val 0.5942; ~12–15 min/epoch → ~5–6 h total |
-| seed chaser `queue_seeds.py` (waits for R3, then seeds 99 → 123 of R2 config) | 42517 | WAITING |
+| R3 `louo_r3_scale` (seed 17), scaled config | 42252 | **DONE** — 0.5942 acc / 0.5762 bal, epoch 11 (early-stop); lost to R2 |
+| seed chaser (R2-config seeds 99 → 123) | 64222 | RUNNING — s99 (pid 64225) in flight |
 | Collecty download | 43597 | DONE (24 GB extracted, verified 455 files) |
 | legacy zip concat | — | DONE (20,004,343,117 B, opens, 1986 entries) |
+
+R3 verdict stands in `08_experiments.md`: base config (R2) beats scaled on LOUO; the
+ensemble + legacy-SHL rare-mode pool are the next levers.
 
 ## What is READY to act on now (zero-CPU tasks)
 - `scripts/parse_shl_legacy_user1.py --inspect --zip datasets/raw/shl_legacy/SHLDataset_User1Hips_v2.zip`
@@ -21,7 +24,7 @@
 2. **R3 finishes** (~5–6 h) → chaser auto-runs seeds 99/123 (R2 config).
 3. **Ensemble eval** the R2 family: `scripts/ensemble_eval.py --exps R2 + s99 + s123` →
    record the LOUO ensemble number in `research/shl_results.md` + docs.
-4. **Rare-mode boost retrain**: best config + legacy-SHL windows (bus/subway/train
+4. **Rare-mode boost retrain**: base config + legacy-SHL windows (bus/subway/train
    over-sampled) → re-eval on the locked U2+3 panel. Compare to R2.
 5. **Probe A/Bs (locked panel)**: SHL-only vs merged(+Collecty/TMD); ±domain-randomization;
    ±test-time adaptation. Numbers decide the single final all-data config.
