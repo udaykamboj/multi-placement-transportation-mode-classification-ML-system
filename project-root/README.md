@@ -61,6 +61,13 @@ HTC is ~chance). LOUO flags: `--norm-mode perwin --rotate 2 --aug-shift 8
 extra data did not beat the plain fs1 run within the CPU time budget; ensemble added
 ~+0.008. Full morning numbers + limitation analysis: `outputs/morning_summary.md`.
 
+## Checkpoints
+
+All trained weights are in this repo (`outputs/experiments/<run>/best.h5`). See
+[`CHECKPOINTS.md`](CHECKPOINTS.md) for which runs matter (P2a/P2b/seed24 for the
+official-style IMU panel; fused v1 is research-only) and how to reproduce the best
+ensemble (0.6675) with TTA.
+
 ## Important: CPU-only training
 
 `train_shl.py` / `eval_cross.py` run on CPU by default if `TRAIN_CPU=1` is set
