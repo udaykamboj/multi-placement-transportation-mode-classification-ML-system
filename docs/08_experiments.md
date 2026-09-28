@@ -20,7 +20,39 @@ improved through 8 patience epochs → early-stop at 11. **Scaled capacity did N
 the base config on LOUO** (0.5942 vs 0.62295). Per-class F1: still 0.594, walk 0.895,
 run 0.930, bike 0.674, car 0.690, bus 0.165, train 0.493, **subway 0.003** (worst-class
 collapse persists; still→car confusion grew). Conclusion: the ensemble / rare-mode pool,
-not raw capacity, is the lever. R2 (base config) remains the LOUO champion.
+not raw capacity, is the lever. R2 (base config) remains the prior LOUO champion.
+
+## P1 channel test (2026-09-25, fs4, no-HTC, seed 7, all-placement eval)
+| run | channels | Bag | Hand | Hips | Torso | mean acc | HTC_test |
+|---|---|---|---|---|---|---|---|
+| `p1_gyr` | gyr only | 0.590 | 0.591 | 0.670 | 0.625 | 0.619 | 0.512 |
+| `p1_accgyr` | acc+gyr | **0.719** | 0.569 | 0.630 | **0.654** | **0.643** | 0.323 |
+
+Verdict: **acc+gyr for LOUO.** It lifts the domain-transfer pain points across
+placements: Bag car 0.49→0.80, bus 0.40→0.66, **subway 0.02→0.38**; Hips/Torso hold.
+Caveats on record: gyr wins Hand and balanced-acc (0.626 vs 0.610); acc+gyr craters on
+HTC (0.512→0.323) — an over-index-on-SHL-2026 effect that the cross-device legacy pool
+(+Collecty) is the direct antidote for. Channels frozen for P2: **acc+gyr, mag masked,
+HTC dropped**.
+
+## P2 (active, 2026-09-25 22:05 UTC —)
+| run | seed | config | status |
+|---|---|---|---|
+| `p2_fs1_accgyr` | 7 | acc+gyr, **fs1 full data**, rotatex2+shift, R2 aug/LS/cw, no pool | prep → train → eval |
+| `p2b_*` (planned) | 17, 23, 42 | + legacy-SHL pool (+Collecty) | queued |
+| | | | |
+
+P2 trains from a disk-backed memmap (see below). **RAM headroom discovered this
+session: the machine has 16 GB (OS swap is ~34 GB).** Full-data (fs1 x rotate2 =
+1.57M windows ≈ 14 GB in float32) cannot be materialized in RAM the way P1 did;
+`scripts/prepare_data.py` streams/rotates/normalizes into an on-disk memmap in
+~4 chunks and `train_shl.py --prebuilt <dir>` trains from it (lazy page-in, RSS
+~5-7 GB). Data compute is byte-identical to the in-RAM path (RNG journal parity
+verified to 0.0 max diff). Prep time ≈ 25 min for fs1+rotate2.
+
+Confidence-ordered IMU levers to the 80% target (this machine's memory budget is
+now a first-class planning input): fs1 full User1 → legacy pool (bus/train/
+subway diversity) → Collecty (cross-user) → 3-5 seed ensemble → test-time adapt.
 
 ## Prior generalization work (val = held-out placement Torso, train = Bag/Hand/Hips [+HTC])
 | run | config | acc | bal | bike | car |
@@ -48,10 +80,14 @@ car 0.495 (`perwin_rot`); full-channel collapses 0.175.
 ## Key takeaways
 1. Per-window norm is the single biggest generalization win (0.536 → 0.616 when combined
    with rotation; bal 0.429 → 0.614); rotation recovered minority classes (run F1 0→0.92).
-2. Gyro-only beats every channel mix; mag is noise; acc hurts.
-3. LOUO moved 0.43 → 0.62 largely via frame-stride tuning + aug-shift + label smoothing
-   (+ bigger epoch budget). R3 now tests capacity (scaled model).
-4. Subway is the bleeding wound (0.01 F1) — the legacy-SHL rare-mode pool targets it.
+2. On LOUO, **acc+gyr beats gyr-only** (P1, 0.643 vs 0.619 mean acc). The older
+   "gyr-only wins" line held only for in-domain placement generalization (Train U2+3),
+   not for cross-subject transfer — the channel choice was a carry-over until P1 tested it.
+   Mag is noise; HTC is unverifiable (raw gone) → dropped from P2.
+3. LOUO moved 0.43 → 0.62 via frame-stride tuning + aug-shift + label smoothing;
+   P2 resets the baseline with **fs1 (all User1 windows)** + acc+gyr.
+4. Subway is the bleeding wound (0.01–0.38 F1) — legacy-SHL pool (40 h User1 subways)
+   + Collecty target it.
 
-Ensemble: `scripts/ensemble_eval.py` waits on chaser seeds 99 + 123 (R2 config), then
-produces the mean-softmax LOUO ensemble — **not yet run**.
+Ensemble: `scripts/ensemble_eval.py` averaged runs; P2's seed family will seed the
+mean-softmax LOUO ensemble (R2-family seeds were superseded by P1/P2 decisions).

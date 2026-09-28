@@ -115,57 +115,90 @@ def train_run(args) -> str:
     os.makedirs(out_dir, exist_ok=True)
 
     train_prefix = "train_" if getattr(args, "train_user1", False) else ""
-    print(f"Loading train placements: {args.train} (file prefix '{train_prefix}', frame_stride={getattr(args, 'frame_stride', 1)})")
-    train_x, train_y_int = load_concat(args.train, stride=args.stride, prefix=train_prefix,
-                                       frame_stride=getattr(args, "frame_stride", 1))
-    print("Loading val placements:", args.val)
-    val_x, val_y_int = load_concat(args.val, stride=args.stride)
-    print(f"  stride={args.stride} -> window {train_x.shape[1]}")
-
-    if getattr(args, "include_htc", False):
-        window = train_x.shape[1]
-        d = np.load(f"{HTC_DIR}/train.npz")
-        hx = np.asarray(d["x"][:, :, [3, 4, 5, 6, 7, 8, 9, 10, 11]], np.float32)
-        s = (hx.shape[1] - window) // 2
-        hx = hx[:, s : s + window]
-        hy = d["y"].argmax(axis=1).astype(int)
-        print(f"  appended HTC train: {hx.shape} labels={np.bincount(hy, minlength=8)}")
-        train_x = np.concatenate([train_x, hx], axis=0)
-        train_y_int = np.concatenate([train_y_int, hy], axis=0)
-
-    if getattr(args, "rotate", 1) > 1:
-        train_x, train_y_int = stack_rotations(train_x, train_y_int, args.rotate, seed=args.seed,
-                                               shift=getattr(args, "aug_shift", 0) or 0)
-
-    # robust per-channel normalization using train stats only (bounded, matches HTC's tame range)
-    p1 = np.percentile(train_x, 1.0, axis=(0, 1)).astype(np.float32)
-    p99 = np.percentile(train_x, 99.0, axis=(0, 1)).astype(np.float32)
-    scale = np.maximum((p99 - p1) / 2.0, 1e-6).astype(np.float32)
-    shift = ((p99 + p1) / 2.0).astype(np.float32)
-    norm_mode = getattr(args, "norm_mode", "global")
-    floor = (scale * getattr(args, "norm_floor_ratio", 0.35)).astype(np.float32)
-    if norm_mode == "perwin":
-        train_x = damped_perwin(train_x, floor)
-        val_x = damped_perwin(val_x, floor)
-        print(f"per-window damped instance norm: floor={floor} clip={getattr(args,'n_clip',3.0)}")
+    if getattr(args, "prebuilt", None):
+        train_x = np.load(os.path.join(args.prebuilt, "x.npy"), mmap_mode="r")
+        train_y_int = np.load(os.path.join(args.prebuilt, "y.npy"))
+        st = np.load(os.path.join(args.prebuilt, "stats.npz"))
+        norm_mode = str(st["mode"])
+        shift = st["shift"].astype(np.float32)
+        scale = st["scale"].astype(np.float32)
+        floor = st["floor"].astype(np.float32)
+        n_clip = float(st["clip"])
+        print(f"prebuilt train from {args.prebuilt}: {train_x.shape} labels={np.bincount(train_y_int, minlength=8)}")
+        print(f"Loading val placements:", args.val)
+        val_x, val_y_int = load_concat(args.val, stride=args.stride)
+        if norm_mode == "perwin":
+            val_x = damped_perwin(val_x, floor)
+        else:
+            np.subtract(val_x, shift, out=val_x)
+            np.divide(val_x, scale, out=val_x)
+        np.clip(val_x, -n_clip, n_clip, out=val_x)
+        if getattr(args, "mask_channels", None):
+            groups = {"lacc": slice(0, 3), "gyr": slice(3, 6), "mag": slice(6, 9)}
+            drop = [sl for g, sl in groups.items() if g not in args.mask_channels]
+            for sl in drop:
+                val_x[:, :, sl] = 0.0
+        print(f"per-window damped instance norm: floor={floor} clip={n_clip} (from prebuilt stats)")
     else:
-        np.subtract(train_x, shift, out=train_x)
-        np.divide(train_x, scale, out=train_x)
-        np.subtract(val_x, shift, out=val_x)
-        np.divide(val_x, scale, out=val_x)
-        print(f"train robust stats: shift={shift} scale={scale} clip={getattr(args,'n_clip',3.0)}")
-    n_clip = float(getattr(args, "n_clip", 3.0))
-    np.clip(train_x, -n_clip, n_clip, out=train_x)
-    np.clip(val_x, -n_clip, n_clip, out=val_x)
+        print(f"Loading train placements: {args.train} (file prefix '{train_prefix}', frame_stride={getattr(args, 'frame_stride', 1)})")
+        train_x, train_y_int = load_concat(args.train, stride=args.stride, prefix=train_prefix,
+                                           frame_stride=getattr(args, "frame_stride", 1))
+        print("Loading val placements:", args.val)
+        val_x, val_y_int = load_concat(args.val, stride=args.stride)
+        print(f"  stride={args.stride} -> window {train_x.shape[1]}")
 
-    if getattr(args, "mask_channels", None):
-        groups = {"lacc": slice(0, 3), "gyr": slice(3, 6), "mag": slice(6, 9)}
-        keep = [g for g in groups if g in args.mask_channels]
-        drop = [sl for g, sl in groups.items() if g not in args.mask_channels]
-        print(f"channel ablation: keeping {args.mask_channels}, killing {[g for g in groups]}")
-        for sl in drop:
-            train_x[:, :, sl] = 0.0
-            val_x[:, :, sl] = 0.0
+        if getattr(args, "extra_pool", None):
+            d = np.load(args.extra_pool)
+            px = d["x"][:, ::args.stride, :].astype(np.float32)
+            py = d["y"].astype(int)
+            print(f"  appended pool {args.extra_pool}: {d['x'].shape} -> {px.shape} labels={np.bincount(py, minlength=8)}")
+            train_x = np.concatenate([train_x, px], axis=0)
+            train_y_int = np.concatenate([train_y_int, py], axis=0)
+
+        if getattr(args, "include_htc", False):
+            window = train_x.shape[1]
+            d = np.load(f"{HTC_DIR}/train.npz")
+            hx = np.asarray(d["x"][:, :, [3, 4, 5, 6, 7, 8, 9, 10, 11]], np.float32)
+            s = (hx.shape[1] - window) // 2
+            hx = hx[:, s : s + window]
+            hy = d["y"].argmax(axis=1).astype(int)
+            print(f"  appended HTC train: {hx.shape} labels={np.bincount(hy, minlength=8)}")
+            train_x = np.concatenate([train_x, hx], axis=0)
+            train_y_int = np.concatenate([train_y_int, hy], axis=0)
+
+        if getattr(args, "rotate", 1) > 1:
+            train_x, train_y_int = stack_rotations(train_x, train_y_int, args.rotate, seed=args.seed,
+                                                   shift=getattr(args, "aug_shift", 0) or 0)
+
+        # robust per-channel normalization using train stats only (bounded, matches HTC's tame range)
+        p1 = np.percentile(train_x, 1.0, axis=(0, 1)).astype(np.float32)
+        p99 = np.percentile(train_x, 99.0, axis=(0, 1)).astype(np.float32)
+        scale = np.maximum((p99 - p1) / 2.0, 1e-6).astype(np.float32)
+        shift = ((p99 + p1) / 2.0).astype(np.float32)
+        norm_mode = getattr(args, "norm_mode", "global")
+        floor = (scale * getattr(args, "norm_floor_ratio", 0.35)).astype(np.float32)
+        if norm_mode == "perwin":
+            train_x = damped_perwin(train_x, floor)
+            val_x = damped_perwin(val_x, floor)
+            print(f"per-window damped instance norm: floor={floor} clip={getattr(args,'n_clip',3.0)}")
+        else:
+            np.subtract(train_x, shift, out=train_x)
+            np.divide(train_x, scale, out=train_x)
+            np.subtract(val_x, shift, out=val_x)
+            np.divide(val_x, scale, out=val_x)
+            print(f"train robust stats: shift={shift} scale={scale} clip={getattr(args,'n_clip',3.0)}")
+        n_clip = float(getattr(args, "n_clip", 3.0))
+        np.clip(train_x, -n_clip, n_clip, out=train_x)
+        np.clip(val_x, -n_clip, n_clip, out=val_x)
+
+        if getattr(args, "mask_channels", None):
+            groups = {"lacc": slice(0, 3), "gyr": slice(3, 6), "mag": slice(6, 9)}
+            keep = [g for g in groups if g in args.mask_channels]
+            drop = [sl for g, sl in groups.items() if g not in args.mask_channels]
+            print(f"channel ablation: keeping {args.mask_channels}, killing {[g for g in groups]}")
+            for sl in drop:
+                train_x[:, :, sl] = 0.0
+                val_x[:, :, sl] = 0.0
 
     train_y = one_hot(train_y_int)
     val_y = one_hot(val_y_int)
@@ -186,6 +219,9 @@ def train_run(args) -> str:
         loss=tf.keras.losses.CategoricalCrossentropy(label_smoothing=getattr(args, "label_smoothing", 0.0)),
         metrics=["accuracy"],
     )
+    if getattr(args, "load", None):
+        model.load_weights(args.load)
+        print(f"warm-started weights from {args.load}")
     model.summary(line_length=120)
 
     callbacks = [
@@ -289,6 +325,8 @@ if __name__ == "__main__":
         help="only these sensor groups survive (others zeroed). e.g. --mask-channels gyr",
     )
     parser.add_argument("--include-htc", action="store_true", help="also append HTC train windows to the training set")
+    parser.add_argument("--extra-pool", type=str, default=None,
+                        help="npz (x,y same schema as train, full 100 Hz windows) appended to training set, stride-subsampled like placements")
     parser.add_argument("--train-user1", action="store_true",
                         help="load TRAIN placements from train_{P}.npz (User 1) instead of {P}.npz (Users 2+3)")
     parser.add_argument("--frame-stride", type=int, default=1,
@@ -301,4 +339,9 @@ if __name__ == "__main__":
                         help="per-copy time-shift bound (samples) added to rotation augmentation (0 = off)")
     parser.add_argument("--rotate", type=int, default=1,
                         help="rigid 3D rotation augmentation: dataset x N (1 = off)")
+    parser.add_argument("--prebuilt", type=str, default=None,
+                        help="directory of scripts/prepare_data.py output (x.npy/y.npy/stats.npz); "
+                             "train entirely from the prebuilt memmap (skips load/rotate/norm/mask)")
+    parser.add_argument("--load", type=str, default=None,
+                        help="path to a best.h5 to warm-start weights (fine-tune / resume)")
     main(parser.parse_args())

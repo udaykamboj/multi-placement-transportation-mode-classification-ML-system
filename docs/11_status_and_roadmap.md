@@ -3,43 +3,46 @@
 ## Live processes
 | Job | pid | State |
 |---|---|---|
-| R3 `louo_r3_scale` (seed 17), scaled config | 42252 | **DONE** — 0.5942 acc / 0.5762 bal, epoch 11 (early-stop); lost to R2 |
-| seed chaser (R2-config seeds 99 → 123) | 64222 | RUNNING — s99 (pid 64225) in flight |
-| Collecty download | 43597 | DONE (24 GB extracted, verified 455 files) |
+| `p2_supervisor.py` (chain: prepare→train→eval) | 64147 | waiting on prepare output |
+| `prepare_data.py` p2_fs1_accgyr (fs1 x rotate2 memmap) | 63760 | running (~25 min) |
+| `parse_shl_legacy_user1.py` pool build (modes 4-8, cap 120k) | 63843 | running (nice-10) |
+| P1 channel test (gyr vs acc+gyr, fs4, seed 7) | — | **DONE** — acc+gyr wins 0.643 vs 0.619 (see 08) |
+| seed chaser (R2-config seeds 99/123) | — | STOPPED — superseded by P1/P2, not relaunched |
+| Collecty download | — | DONE (24 GB extracted, verified 455 files) |
 | legacy zip concat | — | DONE (20,004,343,117 B, opens, 1986 entries) |
 
-R3 verdict stands in `08_experiments.md`: base config (R2) beats scaled on LOUO; the
-ensemble + legacy-SHL rare-mode pool are the next levers.
+**Hardware constraint discovered this session: 16 GB RAM.** Full-data fs1 x rotate2
+(1.57M windows = 14 GB float32) thrashed swap at 100% (34 GB) when built in RAM.
+Fix: `scripts/prepare_data.py` streams rotation/norm/clip/mask into a disk memmap
+(byte-identical to `train_shl`'s in-RAM path — RNG-journal parity verified 0.0);
+`train_shl --prebuilt <dir>` trains from it at ~5–7 GB RSS. Pools (legacy/Collecty)
+are baked into the memmap at prepare time (`--extra-pool`), never appended live.
 
-## What is READY to act on now (zero-CPU tasks)
-- `scripts/parse_shl_legacy_user1.py --inspect --zip datasets/raw/shl_legacy/SHLDataset_User1Hips_v2.zip`
-  → now works (single-file zip). Next: confirm `Label.txt` semantics + `Hips_Motion.txt`
-  column order, then implement the full parser (rare-mode-balanced windows + 1 Hz GPS track).
-- Collecty header confirmed → write `scripts/parse_collecty.py` (time-aligned
-  acc/gyr/grav/mag → `(N,250,9)` + label mapping for SHL-8 reuse).
-- GeoLife parser for the GPS-branch benchmark.
+## What is READY to act on now (zero/light-CPU)
+- `scripts/parse_shl_legacy_user1.py` — **DONE + validated** (Label tok1 = 8-class mode,
+  1:1 row-aligned; Motion = 23-col; 360 h labeled across 90 days; 250517 parse matched
+  per-day exact window counts). Full 90-day pool build running now.
+- `scripts/parse_collecty.py` — **DONE + validated** on 17_1.txt (1359 windows, 0.5 s);
+  full 455-file run queued (P2b).
+- `scripts/parse_geolife.py` — **DONE + validated** on user 010 (224,892 GPS rows; speeds
+  sane after Excel-serial datetime fix); full run queued (GPS branch).
 
 ## Ordered next steps
-1. **Write the remaining parsers** (legacy SHL conversion, Collecty, GeoLife) — CPU-light.
-2. **R3 finishes** (~5–6 h) → chaser auto-runs seeds 99/123 (R2 config).
-3. **Ensemble eval** the R2 family: `scripts/ensemble_eval.py --exps R2 + s99 + s123` →
-   record the LOUO ensemble number in `research/shl_results.md` + docs.
-4. **Rare-mode boost retrain**: base config + legacy-SHL windows (bus/subway/train
-   over-sampled) → re-eval on the locked U2+3 panel. Compare to R2.
-5. **Probe A/Bs (locked panel)**: SHL-only vs merged(+Collecty/TMD); ±domain-randomization;
-   ±test-time adaptation. Numbers decide the single final all-data config.
-6. **One final all-data training run** (3–5 seeds) → ensemble → report.
-7. **GPS branch**: build GPS-capable split (User1–Hips hold-out days + GeoLife),
-   train/eval separately; document as its own benchmark. This is where "≥80%" lives.
-8. **Cleanup/archive**: `unzip -t` on the 20 GB legacy zip then delete the 5 parts (−20 GB);
+1. ~~P1 channel test~~ **done**: acc+gyr (p1_accgyr) wins LOUO; HTC dropped.
+2. **Run full legacy pool build** (in flight) + full Collecty/GeoLife parses.
+3. **P2 (fs1 full User1, acc+gyr, memmap)**: prepare → train (45e) → eval — chained in
+   supervisor; then **P2b** seeds {17, 23, 42} with `--extra-pool` baked in.
+4. **Ensemble eval** the P2 seed family (`scripts/ensemble_eval.py`) → LOUO ensemble
+   number in `research/shl_results.md` + docs.
+5. **TTA / norm-adapt lever** if needed to close to 80%.
+6. **GPS branch**: build GPS-capable split (User1–Hips hold-out days + GeoLife), decode
+   `Hips_GPS.txt`, train/eval separately; document as its own benchmark.
+7. **Cleanup/archive**: `unzip -t` on the 20 GB legacy zip then delete the 5 parts (−20 GB);
    prune superseded experiment dirs (keep best.h5 + metrics.json of winners).
-9. **Docs/maintenance**: keep `docs/` current at every checkpoint; commit + push.
+8. **Docs/maintenance**: keep `docs/` current at every checkpoint; commit + push.
 
 ## Open questions for decision
-- **Define "success"**: leaderboard-optimized IMU-only (~75–78% honest) vs product-style
-  GPS-fusion benchmark (~85%+)? This fork cannot be closed by data.
-- Subway F1 = 0.014 (worst class): does legacy SHL (7 months U1, heavy subway) truly
-  fix it, or is subway-collapses-to-train a placement/orientation artifact (Hips vs Torso)?
+- Subway F1 with acc+gyr improved 0.02→0.38 vs gyr-only (Bag); does the legacy pool
+  (40 h User1 subway) close the rest?
 - Collecty label mapping (Tram/E-scooter → SHL-8) — strict mapping vs a 12-class model
   for a separate eval.
-- Extend R3 beyond 30 epochs if its curve is still rising at epoch 30 (R2 peaked at 36).

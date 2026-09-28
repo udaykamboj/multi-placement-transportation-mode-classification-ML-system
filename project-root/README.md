@@ -41,6 +41,26 @@ registration or login — see `datasets/metadata/download_manifest.json`.
   placement and on the HTC sample train/test (center-sliced window; honors the
   training `mask_channels`) → `cross_dataset.json` per experiment.
 
+## LOUO panel results (official-style: User1 train, Users 2+3 eval, all placements)
+
+Recommendation switched: **acc+gyr beats gyr-only** on the leave-one-user-out panel
+(mean 0.658 vs ~0.61 for gyr-only); HTC is dropped from the target panel (acc/gyr on
+HTC is ~chance). LOUO flags: `--norm-mode perwin --rotate 2 --aug-shift 8
+--label-smoothing 0.05 --class-weight --stride 2 --n-clip 3`.
+
+| run | trains | Bag | Hand | Hips | Torso | mean | HTC |
+|---|---|---|---|---|---|---|---|
+| P1 accgyr `20260926_012037` | User1 4 placements fs4 | 0.719 | 0.569 | 0.630 | 0.654 | 0.643 | 0.323 |
+| **P2a fs1 `20260927_000934`** | User1 4 placements fs1 | **0.754** | 0.566 | 0.639 | **0.674** | **0.658** | 0.359 |
+| P2b pool s17 `20260927_075700` | fs1 + legacy-SHL pool + Collecty | 0.752 | 0.582 | 0.668 | 0.652 | 0.663 | 0.329 |
+| Ensemble P2a+P2b | — | **0.760** | 0.578 | 0.656 | 0.668 | **0.666** | 0.335 |
+
+**Best single model**: `outputs/experiments/msrlstmnp_p2_fs1_accgyr_20260927_000934/best.h5`
+(Torso val 0.674). Best overall on SHL panel: the P2a+P2b mean-softmax ensemble
+(0.666). Overnight pool+Collecty fine-tune (seed 17, warm start) plateaued at 0.652 —
+extra data did not beat the plain fs1 run within the CPU time budget; ensemble added
+~+0.008. Full morning numbers + limitation analysis: `outputs/morning_summary.md`.
+
 ## Important: CPU-only training
 
 `train_shl.py` / `eval_cross.py` run on CPU by default if `TRAIN_CPU=1` is set

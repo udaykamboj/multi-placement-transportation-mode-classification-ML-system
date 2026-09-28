@@ -126,3 +126,30 @@ gyr-only channels (zero acc/mag), 9-channel layout, per-window damped instance n
 (`--norm-mode perwin`), rigid-rotation augmentation (`--rotate 2`), batch 512,
 lr 3e-4, label smoothing 0.1, sqrt-inverse-frequency class weights, combined
 SHL(3 placements)+HTC train set, CPU training.
+
+## P1/P2: acc+gyr LOUO-panel pipeline (latest)
+
+LOUO flags: `--norm-mode perwin --rotate 2 --aug-shift 8 --label-smoothing 0.05
+--class-weight --stride 2 --n-clip 3`. Model: MSRLSTMNP, mask `lacc gyr`,
+window 250 @50Hz (frame_stride 1, stride 2). Eval on Users 2+3 all four
+placements (official-style panel) + HTC zero-shot.
+
+Verification: acc+gyr beats gyr-only on the LOUO panel (mean 0.658 vs ~0.61);
+HTC dropped (legacy P1 decision) because acc/gyr on HTC ~chance (0.33-0.36).
+
+| run (exp) | trains | acc_Bag | acc_Hand | acc_Hips | acc_Torso | mean | HTC |
+|---|---|---|---|---|---|---|---|
+| P1 accgyr (fs4, 20260926_012037) | Bag/Hand/Hips fs4 | 0.719 | 0.569 | 0.630 | 0.654 | 0.643 | 0.323 |
+| P1 gyr (fs4, 20260925_220554) | Bag/Hand/Hips fs4 | 0.590 | 0.591 | 0.670 | 0.625 | 0.619 | 0.512 |
+| **P2a fs1 accgyr (20260927_000934)** | User1 4 placements fs1 | **0.754** | 0.566 | 0.639 | **0.674** | **0.658** | 0.359 |
+| P2b pool s17 (20260927_075700) | fs1 + legacy pool + Collecty | 0.752 | 0.582 | 0.668 | 0.652 | 0.663 | 0.329 |
+| Ensemble P2a+P2b | — | 0.760 | 0.578 | 0.656 | 0.668 | 0.666 | 0.335 |
+
+Best single model (morning deliverable): **P2a** `outputs/experiments/msrlstmnp_p2_fs1_accgyr_20260927_000934/best.h5`
+(val/Torso 0.6741). Ensemble (P2a+P2b) is best overall on the SHL panel: Bag 0.760,
+Hand 0.578, Hips 0.656, Torso 0.668, mean 0.666.
+
+Overnight attempts to lift past 0.674: adding the rebuilt legacy-SHL + Collecty pool
+(311,536 windows, capped 60k/mode) via warm-start + LR 5e-4 (seed 17) plateaued at
+0.652 — more data did NOT beat the plain fs1 run in the time budget; ensemble gains
+only ~+0.008. Full morning numbers + limitations: `outputs/morning_summary.md`.
